@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>xlsx reopen</title></head><body>
+<pre id="info">loading</pre><pre id="out"></pre>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+(async () => {
+  const out = [];
+  try {
+    for (const name of ['exam-map.xlsx', 'exam-list.xlsx', 'exam-attendance.xlsx', 'exam-consolidated.xlsx']) {
+      const buf = await (await fetch(name)).arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheets = {};
+      wb.SheetNames.forEach(sn => {
+        const ws = wb.Sheets[sn];
+        sheets[sn] = { RTL: !!(ws['!views'] && ws['!views'][0] && ws['!views'][0].RTL), rows: XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' }) };
+      });
+      out.push({ file: name, names: wb.SheetNames, wbRTL: !!(wb.Workbook && wb.Workbook.Views && wb.Workbook.Views[0] && wb.Workbook.Views[0].RTL), sheets });
+    }
+  } catch (e) { out.push({ error: String(e && e.stack || e) }); }
+  document.getElementById('info').textContent = 'OK';
+  document.getElementById('out').textContent = JSON.stringify(out);
+})();
+</script></body></html>

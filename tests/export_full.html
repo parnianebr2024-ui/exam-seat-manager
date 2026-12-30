@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>full export qa</title></head>
+<body>
+<div id="root"></div><div id="modalRoot"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="../core.js"></script>
+<script src="../state.js"></script>
+<script src="../views.js"></script>
+<script src="../pdf-font.js"></script>
+<script src="../reports.js"></script>
+<script src="../app.js"></script>
+<script>
+(async () => {
+  const out = [], files = [];
+  const say = (ok, name, extra) => out.push((ok ? 'PASS ' : 'FAIL ') + name + (extra !== undefined ? ' :: ' + extra : ''));
+  const b64 = buf => {
+    const u = new Uint8Array(buf); let s = '';
+    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  try {
+    $('li-user').value = 'admin'; $('li-pass').value = 'admin'; A.login();
+    runDemo();
+    S.exam = 'آزمون جامع نهایی'; S.date = '۱۴۰۵/۱۰/۱۰';
+    const rA = S.rooms[0], rB = S.rooms[1];
+    // a third room with very unequal capacities and obstacles for map/list geometry checks
+    const rC = addRoom(S, 'فضای C', [3, 7, 2, 5]);
+    rC.off['0,0'] = 1; rC.off['2,1'] = 1; rC.left['1,1'] = 1; rC.left['4,3'] = 1;
+    S.students.slice(-4).forEach(s => { S.assign[s.id] = rC.id; });
+    const zC = computeGenerate(S, null);
+    if (zC.error) say(false, 'regenerate with room C', zC.error);
+    else S.result = { maps: zC.maps, seed: zC.seed, mode: S.mode, at: new Date().toLocaleString('fa-IR') };
+    // fixed sample attendance: present, absent, late, and some left unrecorded
+    const listA = studentsInRoom(S, rA), listB = studentsInRoom(S, rB), listC = studentsInRoom(S, rC);
+    listA.slice(0, 5).forEach(s => applyAtt(rA.id, s.id, 'present'));
+    listA.slice(5, 7).forEach(s => applyAtt(rA.id, s.id, 'absent'));
+    listA.slice(7, 9).forEach(s => applyAtt(rA.id, s.id, 'late'));
+    if (S.att[rA.id][listA[0].id]) S.att[rA.id][listA[0].id].note = 'توضیح نمونه';
+    listB.slice(0, 3).forEach(s => applyAtt(rB.id, s.id, 'present'));
+    listB.slice(3, 4).forEach(s => applyAtt(rB.id, s.id, 'absent'));
+    listC.slice(0, 2).forEach(s => applyAtt(rC.id, s.id, 'present'));
+    say(!zC.error && validateResult(S).e.length === 0, 'setup rooms=' + S.rooms.length + ' students=' + S.students.length + ' A=' + listA.length + ' B=' + listB.length + ' C=' + listC.length + ' valid=' + validateResult(S).e.length);
+    await document.fonts.ready; try { await document.fonts.load('12px Vazirmatn'); } catch (e) {}
+    const kinds = ['map', 'list', 'attendance', 'consolidated'];
+    const roomCases = [['A', rA], ['B', rB], ['C', rC]];
+    for (const kind of kinds) {
+      ui.room = rA.id;
+      const rooms = reportRooms(kind);
+      if (!rooms) { say(false, 'reportRooms ' + kind, msg); continue; }
+      if (kind === 'consolidated' && rooms.length !== 3) say(false, 'consolidated rooms should be 3', rooms.length);
+      const html = templateHtml(kind, rooms);
+      files.push({ name: kind + '.html', data: b64(new TextEncoder().encode(html)), base64: true });
+      const blob = pdfBuild(kind, rooms);
+      const ab = await blob.arrayBuffer();
+      files.push({ name: kind + '.pdf', data: b64(ab), base64: true });
+      say(blob.size > 2000, 'PDF ' + kind + ' bytes=' + blob.size);
+    }
+    // text-based (vector) PDF exports: selectable/searchable text
+    for (const kind of kinds) {
+      ui.room = rA.id;
+      const rooms = reportRooms(kind);
+      if (!rooms) { say(false, 'reportRooms vector ' + kind, msg); continue; }
+      const blob = pdfVectorBuild(kind, rooms);
+      const ab = await blob.arrayBuffer();
+      files.push({ name: 'vector-' + kind + '.pdf', data: b64(ab), base64: true });
+      say(blob.size > 2000, 'VectorPDF ' + kind + ' bytes=' + blob.size);
+    }
+    // room B and C geometry variants (map/list/attendance)
+    for (const [nm, rr] of roomCases) {
+      for (const kind of ['map', 'list', 'attendance']) {
+        ui.room = rr.id;
+        const rooms = reportRooms(kind);
+        if (!rooms) { say(false, 'reportRooms ' + kind + ' ' + nm, msg); continue; }
+        const html = templateHtml(kind, rooms);
+        files.push({ name: kind + '_' + nm + '.html', data: b64(new TextEncoder().encode(html)), base64: true });
+        if (kind !== 'attendance' || nm === 'A') {
+          const blob = pdfBuild(kind, rooms);
+          const ab = await blob.arrayBuffer();
+          files.push({ name: kind + '_' + nm + '.pdf', data: b64(ab), base64: true });
+          say(blob.size > 2000, 'PDF ' + kind + ' ' + nm + ' bytes=' + blob.size);
+        }
+      }
+    }
+    // Excel through the real exportExcel path (capture workbook instead of downloading)
+    const captured = [];
+    const origWrite = XLSX.writeFile;
+    XLSX.writeFile = (wb, fn) => captured.push({ wb, fn });
+    for (const kind of kinds) {
+      ui.room = rA.id;
+      const rooms = reportRooms(kind);
+      exportExcel(kind, rooms);
+      const c = captured.pop();
+      if (!c) { say(false, 'Excel captured ' + kind); continue; }
+      const buf = XLSX.write(c.wb, { bookType: 'xlsx', type: 'array' });
+      files.push({ name: 'exam-' + kind + '.xlsx', data: b64(buf), base64: true });
+      say(buf.byteLength > 1000, 'XLSX ' + kind + ' file=' + c.fn + ' sheets=' + c.wb.SheetNames.join('|') + ' bytes=' + buf.byteLength);
+    }
+    XLSX.writeFile = origWrite;
+  } catch (e) { say(false, 'exception', (e && e.stack) || e); }
+  if (location.protocol.startsWith('http')) { try { await fetch('/savefiles', { method: 'POST', body: JSON.stringify(files) }); } catch (e) { out.push('FAIL savefiles ' + e); } }
+  const pre = document.createElement('pre'); pre.id = 'qaout';
+  pre.textContent = '===QA===\n' + out.join('\n') + '\n' + files.map(f => '@@FILE ' + f.name + ' ' + (f.base64 ? 'b64 ' : 'txt ') + f.data).join('\n') + '\n===END===\n';
+  document.body.appendChild(pre);
+})();
+</script>
+</body></html>

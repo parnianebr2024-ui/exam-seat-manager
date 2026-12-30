@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>export smoke</title></head>
+<body>
+<div id="root"></div><div id="modalRoot"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="../core.js"></script>
+<script src="../state.js"></script>
+<script src="../views.js"></script>
+<script src="../pdf-font.js"></script>
+<script src="../reports.js"></script>
+<script src="../app.js"></script>
+<script>
+(async()=>{
+  const out=[];
+  try{
+    out.push((window.jspdf?'PASS':'FAIL')+' jsPDF loaded');
+    out.push((window.XLSX?'PASS':'FAIL')+' XLSX loaded');
+    $('li-user').value='admin'; $('li-pass').value='admin'; A.login(); runDemo();
+    await document.fonts.ready; try{ await document.fonts.load('12px Vazirmatn'); }catch(e){}
+    const rooms=S.rooms;
+    for(const kind of ['map','list','attendance','consolidated']){
+      const rs=kind==='consolidated'?rooms:rooms;
+      const blob=pdfBuild(kind,rs);
+      out.push((blob && blob.size>1000?'PASS ':'FAIL ')+'PDF '+kind+' size='+(blob&&blob.size));
+    }
+    for(const kind of ['map','list','attendance','consolidated']){
+      const meta=reportMeta(rooms);
+      const aoa = kind==='consolidated' ? [['x']] : roomAoa(kind, rooms[0], meta);
+      const ws=XLSX.utils.aoa_to_sheet(aoa); const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'s');
+      const buf=XLSX.write(wb,{bookType:'xlsx',type:'array'});
+      out.push((buf.byteLength>500?'PASS ':'FAIL ')+'XLSX '+kind+' bytes='+buf.byteLength);
+    }
+    const htmlMap=templateHtml('map',[rooms[0]]);
+    out.push((htmlMap.length>1000?'PASS ':'FAIL ')+'HTML template length='+htmlMap.length);
+  }catch(e){ out.push('FAIL exception :: '+(e&&e.stack||e)); }
+  const d=document.createElement('pre'); d.id='smokeout'; d.textContent='\n===SMOKE===\n'+out.join('\n')+'\n===END===\n'; document.body.appendChild(d);
+})();
+</script>
+</body></html>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>smoke</title><link rel="stylesheet" href="../styles.css"></head>
+<body>
+<div id="root"></div><div id="modalRoot"></div>
+<script src="../core.js"></script>
+<script src="../state.js"></script>
+<script src="../views.js"></script>
+<script src="../reports.js"></script>
+<script src="../app.js"></script>
+<script>
+const out=[], T=(n,c,x)=>{out.push((c?'PASS ':'FAIL ')+n+(c?'':' :: '+(x===undefined?'':x)));};
+const click=a=>{const el=document.querySelector('[data-a="'+a+'"]'); if(!el) return false; el.click(); return true;};
+try{
+  // 1) login as admin
+  $('li-user').value='admin'; $('li-pass').value='admin'; A.login();
+  T('login admin', !!user && user.role==='admin' && $('root').innerHTML.includes('داشبورد'));
+  // 2) demo data
+  A.tab('settings'); render(); click('demo'); T('demo confirm modal shown', !!$('modalRoot').innerHTML);
+  A.modalOk();
+  T('demo rooms=2 students=30', S.rooms.length===2 && S.students.length===30, S.rooms.length+'/'+S.students.length);
+  T('demo arrangement valid', !!S.result && validateResult(S).e.length===0, S.result&&validateResult(S).e[0]);
+  T('proctor assigned room', (S.users.find(u=>u.username==='proctor1').rooms||[]).length===1);
+  // 3) map view and table
+  A.tab('map'); ui.room=S.rooms[0].id; render();
+  T('map seats rendered', document.querySelectorAll('.seat').length>0);
+  A.viewmode('table'); render();
+  T('table rows + count', !!$('tblwrap') && $('tblwrap').innerHTML.includes('کل دانش‌آموزان اتاق'));
+  // search + sort without full render
+  $('tq').value='ناموجود-xyz'; $('tq').dispatchEvent(new Event('input',{bubbles:true})); T('table search empty state', $('tblwrap').innerHTML.includes('پیدا نشد'));
+  $('tq').value=''; $('tq').dispatchEvent(new Event('input',{bubbles:true}));
+  A.sort('name'); T('table sort works', $('tblwrap').innerHTML.includes('نام دانش‌آموز ▲'));
+  // 4) chess shuffle via UI (confirm)
+  ui.view='map'; S.mode='chess'; A.tab('map'); render(); click('gen'); A.modalOk();
+  T('chess generate applied', S.result && S.result.mode==='chess' && validateResult(S).e.length===0, S.result&&validateResult(S).e[0]);
+  // swap with validation: pick two assigned seats and swap
+  ui.swapMode=true; const seats=[...document.querySelectorAll('.seat:not(.off)')].filter(b=>b.querySelector('b'));
+  if(seats.length>=2){
+    const first=seats[0], id1=first.dataset.id, rid1=id1.split('|')[0], k1=id1.split('|')[1];
+    const s1=studentOf(S, S.result.maps[rid1][k1]);
+    const second=[...document.querySelectorAll('.seat:not(.off)')].filter(b=>{ if(!b.querySelector('b')||b===first) return false; const [rr,kk]=b.dataset.id.split('|'); const ss=studentOf(S,S.result.maps[rr][kk]); return ss && ss.g===s1.g; })[0];
+    if(second){ first.click(); const second2=document.querySelector('[data-id="'+second.dataset.id+'"]'); if(second2) second2.click(); }
+  }
+  T('swap kept arrangement valid', validateResult(S).e.length===0, validateResult(S).e[0]);
+  T('swap logged in audit', S.audit.some(e=>e.type==='seat_move'), S.audit.map(e=>e.type).join(','));
+  ui.swapMode=false; render();
+  // 5) attendance through UI
+  A.goatt(S.rooms[0].id); render();
+  const before=S.result; const attBtn=document.querySelector('[data-a="att"]'); if(attBtn) attBtn.click();
+  const rid=S.rooms[0].id; const attCount=Object.keys(S.att[rid]||{}).length;
+  T('attendance recorded', attCount===1, attCount);
+  T('attendance does not delete seat', JSON.stringify(S.result)===JSON.stringify(before));
+  T('attendance audit logged', S.audit.some(e=>e.type==='attendance'));
+  const firstSid=Object.keys(S.att[rid]||{})[0];
+  const seatBefore=Object.entries(S.result.maps[rid]).find(([k,id])=>id===firstSid);
+  A.att(rid+'|'+firstSid+'|absent'); // same? confirm if different
+  if($('modalRoot').innerHTML) A.modalOk();
+  T('absent keeps seat assignment', !!seatBefore && S.result.maps[rid][seatBefore[0]]===firstSid);
+  // 6) proctor role
+  user=S.users.find(u=>u.username==='proctor1'); tab='overview'; ui.room=null; render();
+  T('proctor sees only assigned room', accessibleRooms().length===1 && accessibleRooms()[0].id===S.users.find(u=>u.username==='proctor1').rooms[0]);
+  const otherRoom=S.rooms.find(r=>r.id!==accessibleRooms()[0].id);
+  T('proctor cannot view other room', canViewRoom(otherRoom.id)===false);
+  const prevResult=JSON.stringify(S.result);
+  A.gen(); T('proctor blocked from regenerate', S.audit.filter(e=>e.type==='arrangement_generated').length>0 && !!msg && msgErr===true, msg);
+  T('proctor denied attendance other room', (()=>{A.att(otherRoom.id+'|n1|present'); return msgErr===true;})());
+  A.tab('reports'); render(); T('proctor reports hide consolidated', !$('root').innerHTML.includes('گزارش تلفیقی'));
+  T('proctor print list allowed', (()=>{const rs=reportRooms('list'); return !!rs && rs.length===1 && rs[0].id===accessibleRooms()[0].id;})());
+  // 7) deputy role
+  user=S.users.find(u=>u.username==='deputy'); tab='overview'; ui.room=null; render();
+  T('deputy overview renders', $('root').innerHTML.includes('خلاصهٔ اتاق‌ها'));
+  A.tab('requests'); render(); T('deputy requests view renders', $('root').innerHTML.includes('درخواست'));
+  msg=''; msgErr=false; A.gen(); T('deputy blocked from regenerate by default', msgErr===true);
+  S.settings.allowDeputySeating=true; msg=''; msgErr=false;
+  T('deputy allowed when setting enabled', canModifySeating()===true);
+  S.settings.allowDeputySeating=false; S.locked={by:'x',byName:'x',at:new Date().toISOString()};
+  T('locked blocks even admin seating edits', (()=>{user=S.users.find(u=>u.role==='admin'); return canModifySeating()===false;})());
+  S.locked=null;
+  // 8) reports/templates
+  user=S.users.find(u=>u.role==='admin'); tab='reports'; ui.room=S.rooms[0].id; render();
+  T('reports view renders 4 templates', $('root').innerHTML.includes('گزارش تلفیقی') && $('root').innerHTML.includes('برگه حضور'));
+  T('reports view labels raster vs text PDF', $('root').innerHTML.includes('PDF تصویری') && $('root').innerHTML.includes('PDF متنی') && $('root').innerHTML.includes('قابل انتخاب و جستجو'));
+  const rooms=[S.rooms[0]];
+  const htmlMap=templateHtml('map',rooms), htmlList=templateHtml('list',rooms), htmlAtt=templateHtml('attendance',rooms), htmlCons=templateHtml('consolidated',S.rooms);
+  T('HTML templates contain titles + meta', htmlMap.includes('نقشه صندلی') && htmlList.includes('فهرست صندلی') && htmlAtt.includes('امضا') && htmlCons.includes('گزارش تلفیقی') && htmlCons.includes('جمع کل') && htmlMap.includes(S.exam));
+  T('HTML template RTL + print css', htmlMap.includes('dir="rtl"') && htmlMap.includes('@page') && htmlMap.includes('table-header-group'));
+  const aoa=roomAoa('attendance',S.rooms[0],reportMeta(rooms));
+  T('Excel data builder works', Array.isArray(aoa) && aoa.length>3 && aoa[3][0]==='ردیف');
+  T('PDF builder data (cols/rows count)', roomRowsData(S.rooms[0]).length>0);
+  // 9) users, audit, settings views + role guard
+  A.tab('users'); render(); T('users view renders default users', $('root').innerHTML.includes('proctor1') && $('root').innerHTML.includes('admin'));
+  A.tab('audit'); render(); T('audit view renders entries', $('root').innerHTML.includes('تولید چیدمان') || $('root').innerHTML.includes('تغییر حضور'));
+  A.tab('settings'); render(); T('settings view has new exam + backup/restore with warning', $('root').innerHTML.includes('data-a="newExam"') && $('root').innerHTML.includes('data-c="restore"') && $('root').innerHTML.includes('هشدار: بازیابی'));
+  // 10) import parser
+  const z=interpretRows([['شماره','نام','پایه','رشته','چپ‌دست'],['۹۹۹','علی رضایی','دهم','ریاضی','بله'],['1000','سارا','یازدهم','تجربی',''],['bad','x','دهم','ریاضی','']]);
+  T('import parser: valid rows + error row', z.items.length===2 && z.errors.length===1 && z.items[0].no==='999' && z.items[0].g===0 && z.items[0].lh===true && z.items[1].g===4, JSON.stringify(z));
+  const csv=rowsFromCSV('no,name,grade,lh\n1,"رضایی, علی",0,0\n2,سارا,4,1');
+  T('CSV parser handles quotes', csv.length===3 && csv[1][1]==='رضایی, علی', JSON.stringify(csv));
+  // 11) user management guard: last admin cannot be removed/renamed
+  msg=''; msgErr=false; $('modalInput'); A.delUser(S.users.find(u=>u.username==='admin').id);
+  T('admin cannot delete self', msgErr===true);
+}catch(e){ out.push('FAIL exception :: '+(e&&e.stack||e)); }
+const d=document.createElement('pre'); d.id='smokeout'; d.textContent='\n===SMOKE===\n'+out.join('\n')+'\n===END===\n'; document.body.appendChild(d);
+</script>
+</body></html>

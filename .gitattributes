@@ -1,0 +1,16 @@
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.xlsx binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+
+# Generated font bundle: keep as-is (large single-line base64)
+pdf-font.js -text

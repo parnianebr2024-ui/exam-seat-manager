@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><title>data retention and backup tests</title><link rel="stylesheet" href="../styles.css"></head>
+<body>
+<div id="root"></div><div id="modalRoot"></div>
+<script>
+/* Old localStorage data from before exam-scoped attendance and new fields. */
+(function () {
+  const legacy = {
+    exam: 'آزمون قدیمی', date: '۱۴۰۴/۰۱/۰۱',
+    rooms: [{ id: 'r1', name: 'اتاق قدیمی', cols: 1, caps: [2], rows: 2, off: {}, left: {}, start: 1, use: true }],
+    students: [{ id: 'n1', no: '1', name: 'دانش‌آموز قدیمی', g: 0, lh: false }, { id: 'n2', no: '2', name: 'دانش‌آموز دوم', g: 1, lh: false, in: true }],
+    ranges: [{ id: 'g1', g: 0, a: 1, b: 1 }], lhn: [],
+    assign: { n1: 'r1', n2: 'r1' },
+    result: { maps: { r1: { '0,0': 'n1', '1,0': 'n2' } }, seed: 'x', mode: 'normal', at: '۱۴۰۴/۰۱/۰۱' },
+    mode: 'normal', skip: {}, pend: null,
+    att: { r1: { n1: { st: 'present', by: 'u-admin', byName: 'مدیر', at: '2025-01-01T00:00:00.000Z', note: 'قدیمی' } } },
+    audit: [{ id: 'a1', at: '2025-01-01T00:00:00.000Z', userId: 'u-admin', userName: 'مدیر', role: 'admin', type: 'attendance', desc: 'ثبت قدیمی', prev: '', next: 'حاضر', roomId: 'r1', studentId: 'n1' }],
+    incidents: [], requests: [], approved: null, locked: null
+  };
+  localStorage.setItem('seats2', JSON.stringify(legacy));
+})();
+</script>
+<script src="../core.js"></script>
+<script src="../state.js"></script>
+<script src="../views.js"></script>
+<script src="../reports.js"></script>
+<script src="../app.js"></script>
+<script>
+(async () => {
+  const out = [], T = (n, c, x) => out.push((c ? 'PASS ' : 'FAIL ') + n + (c ? '' : ' :: ' + (x === undefined ? '' : (typeof x === 'string' ? x : JSON.stringify(x)))));
+  const clone = v => JSON.parse(JSON.stringify(v));
+  try {
+    /* 1) old localStorage data loads and is normalized without losing records */
+    T('legacy localStorage: exam and attendance preserved', S.exam === 'آزمون قدیمی' && S.att.r1 && S.att.r1.n1 && S.att.r1.n1.st === 'present' && S.att.r1.n1.note === 'قدیمی', S.att);
+    T('legacy localStorage: seating and assignment preserved', S.result && S.result.maps.r1['0,0'] === 'n1' && S.assign.n2 === 'r1');
+    T('legacy localStorage: new fields get defaults', typeof S.examId === 'string' && S.examId.length > 2 && Array.isArray(S.examHistory) && !!S.settings && S.students.every(s => typeof s.in === 'boolean'));
+    T('legacy localStorage: default users available with admin role', Array.isArray(S.users) && S.users.some(u => u.role === 'admin') && S.users.every(u => !!ROLE_L[u.role]));
+    T('legacy localStorage: audit kept', S.audit.length === 1 && S.audit[0].desc === 'ثبت قدیمی');
+
+    $('li-user').value = 'admin'; $('li-pass').value = 'admin'; A.login();
+    T('admin login works after legacy load', !!user && user.role === 'admin');
+    runDemo(); render();
+    const rid = S.rooms[0].id, rid2 = S.rooms[1].id;
+    const s1 = studentsInRoom(S, S.rooms[0])[0], s2 = studentsInRoom(S, S.rooms[0])[1];
+    const exam1 = S.examId;
+    applyAtt(rid, s1.id, 'present'); setNote(rid, s1.id, 'یادداشت آزمون اول'); applyAtt(rid, s2.id, 'absent');
+    T('attendance record is tagged with current exam', S.att[rid][s1.id].examId === exam1 && S.att[rid][s2.id].examId === exam1, S.att[rid]);
+    T('attendance audit entry is tagged with current exam', S.audit.some(e => e.type === 'attendance' && e.examId === exam1));
+
+    function setEligible(sid, inn) {
+      const s = studentOf(S, sid); if (!s) return false;
+      openEditStudent(sid);
+      $('edName').value = s.name && s.name !== s.no ? s.name : '';
+      $('edG').value = s.g; $('edLh').checked = !!s.lh; $('edIn').checked = inn;
+      A.saveStudent(sid); render();
+      return studentOf(S, sid).in === inn;
+    }
+
+    /* 2) eligibility change in the same exam does not delete attendance */
+    T('eligibility change applied', setEligible(s1.id, false));
+    T('ineligible student keeps attendance record', !!S.att[rid]?.[s1.id] && S.att[rid][s1.id].st === 'present' && S.att[rid][s1.id].note === 'یادداشت آزمون اول', S.att[rid]);
+    setEligible(s1.id, true);
+    S.assign[s1.id] = rid; A.gen(); render();
+    T('arrangement regenerates after eligibility restored', !!S.result && !!S.result.maps[rid] && validateResult(S).e.length === 0, S.result && validateResult(S).e[0]);
+
+    /* backup before starting the next exam (includes seating map) */
+    const b1 = buildBackup();
+    const v1 = validateBackup(JSON.stringify(b1));
+    T('backup wrapper has format/version/data', b1.format === BACKUP_FORMAT && b1.version === BACKUP_VERSION && !!b1.data && b1.exportedAt);
+    T('backup validation accepts full backup', v1.ok === true, v1.error);
+    T('backup includes students, rooms/seats, exam config, allocations, attendance, users, audit', Array.isArray(b1.data.students) && b1.data.students.length === 30 && b1.data.rooms.length === 2 && b1.data.rooms.every(r => Array.isArray(r.caps) && r.off && r.left) && b1.data.exam === S.exam && b1.data.date === S.date && !!b1.data.settings && Object.keys(b1.data.assign).length > 0 && !!b1.data.att[rid]?.[s1.id] && b1.data.users.some(u => u.role === 'admin' && u.pw) && b1.data.audit.length > 0, summarizeState(b1.data));
+    T('backup includes seating map and history field', !!b1.data.result && !!b1.data.result.maps[rid] && Array.isArray(b1.data.examHistory), { hasResult: !!b1.data.result, history: b1.data.examHistory });
+
+    /* 3) start a new exam: old attendance and audit are archived */
+    A.newExam();
+    T('new exam asks for confirmation with archive warning', !!$('modalRoot').innerHTML && $('modalRoot').innerHTML.includes('بایگانی') && $('modalRoot').innerHTML.includes('حضور و غیاب'));
+    T('new exam not applied before confirmation', S.examId === exam1 && !!S.att[rid]);
+    A.modalOk(); render();
+    T('new exam has new id and cleared attendance/seating', S.examId !== exam1 && Object.keys(S.att).length === 0 && S.assign && Object.keys(S.assign).length === 0 && S.result === null, S.examId);
+    T('student and room rosters remain after new exam', S.students.length === 30 && S.rooms.length === 2);
+    const h1 = S.examHistory.find(h => h.id === exam1);
+    T('previous exam archived with attendance record', !!h1 && h1.att?.[rid]?.[s1.id]?.st === 'present' && h1.att[rid][s1.id].note === 'یادداشت آزمون اول' && h1.att[rid][s2.id]?.st === 'absent', h1 && h1.att);
+    T('previous exam archived with its audit history', !!h1 && h1.audit.some(e => e.type === 'attendance' && e.examId === exam1) && h1.audit.some(e => e.type === 'student_edit' || e.type === 'arrangement_generated'), h1 && h1.audit.map(e => e.type));
+    T('previous exam archive keeps seating/roster snapshots', !!h1 && h1.students.length === 30 && h1.rooms.length === 2 && !!h1.result && !!h1.result.maps[rid]);
+
+    /* 4) eligibility change in the future exam must not touch previous exam attendance/audit */
+    S.exam = 'آزمون دوم'; S.date = '۱۴۰۵/۱۱/۰۱';
+    S.assign[s1.id] = rid; applyAtt(rid, s1.id, 'late'); setNote(rid, s1.id, 'یادداشت آزمون دوم');
+    const beforeHist = JSON.stringify(h1);
+    T('future exam eligibility change applied', setEligible(s1.id, false));
+    const h1b = S.examHistory.find(h => h.id === exam1);
+    T('previous exam attendance untouched after future eligibility change', JSON.stringify(h1b.att) === JSON.stringify(JSON.parse(beforeHist).att) && h1b.att[rid][s1.id].st === 'present' && h1b.att[rid][s2.id].st === 'absent');
+    T('previous exam audit untouched after future eligibility change', JSON.stringify(h1b.audit) === JSON.stringify(JSON.parse(beforeHist).audit));
+    T('current exam keeps its own attendance after eligibility change', S.att[rid]?.[s1.id]?.st === 'late', S.att[rid]);
+    T('archived exam count stays one', S.examHistory.length === 1, S.examHistory.length);
+
+    /* 5) backup after history exists, then validation checks */
+    const b2 = buildBackup();
+    const v2 = validateBackup(JSON.stringify(b2));
+    T('backup includes archived exam history', v2.ok && b2.data.examHistory.length === 1 && !!b2.data.examHistory[0].att[rid][s1.id], v2.error);
+    T('backup also accepts legacy raw state (no wrapper)', (() => { const z = validateBackup(JSON.stringify(b2.data)); return z.ok && z.legacy === true; })());
+    T('validation rejects invalid JSON', validateBackup('{bad').ok === false);
+    T('validation rejects empty object', validateBackup('{}').ok === false);
+    T('validation rejects missing users', validateBackup(JSON.stringify(Object.assign({}, b2.data, { users: [] }))).ok === false);
+    T('validation rejects backup without admin', validateBackup(JSON.stringify(Object.assign({}, b2.data, { users: b2.data.users.filter(u => u.role !== 'admin') }))).ok === false);
+    T('validation rejects invalid attendance status', (() => { const x = clone(b2.data); x.att[rid][s1.id].st = 'unknown'; return validateBackup(JSON.stringify(x)).ok === false; })());
+    T('validation rejects invalid room caps', (() => { const x = clone(b2.data); x.rooms[0].caps = 'bad'; return validateBackup(JSON.stringify(x)).ok === false; })());
+    T('validation rejects unknown format', validateBackup(JSON.stringify({ format: 'other-app', data: b2.data })).ok === false);
+
+    /* 6) safe restore: confirmation required, warning shown, data unchanged before confirm */
+    const backupText = JSON.stringify(b2);
+    S.students = S.students.slice(0, 3); delete S.assign[s1.id]; S.exam = 'داده‌های خراب'; S.att = {};
+    log('settings', 'تغییر آزمایشی پیش از بازیابی');
+    const damaged = JSON.stringify({ students: S.students.length, att: Object.keys(S.att).length, exam: S.exam });
+    const r1 = prepareRestore(backupText);
+    T('restore shows confirmation modal with destructive warning', r1 === false && !!$('modalRoot').innerHTML && $('modalRoot').innerHTML.includes('هشدار') && $('modalRoot').innerHTML.includes('جایگزین') && $('modalRoot').innerHTML.includes('قابل بازگشت نیست'));
+    T('restore does not overwrite before confirmation', JSON.stringify({ students: S.students.length, att: Object.keys(S.att).length, exam: S.exam }) === damaged);
+    A.modalCancel();
+    T('cancel restore keeps current data', JSON.stringify({ students: S.students.length, att: Object.keys(S.att).length, exam: S.exam }) === damaged);
+    T('invalid backup file shows error and no overwrite', prepareRestore('not json') === false && msgErr === true && S.students.length === 3);
+
+    /* restore through the real file handler (File API) and confirm */
+    const file = new File([backupText], 'exam-backup.json', { type: 'application/json' });
+    await handleRestoreFile(file);
+    T('valid backup file shows confirmation modal', !!$('modalRoot').innerHTML && S.students.length === 3);
+    A.modalOk(); render();
+    const bd = b2.data;
+    T('restore replaces students, rooms, seats and allocations', JSON.stringify(S.students) === JSON.stringify(bd.students) && JSON.stringify(S.rooms) === JSON.stringify(bd.rooms) && JSON.stringify(S.assign) === JSON.stringify(bd.assign) && JSON.stringify(S.result) === JSON.stringify(bd.result));
+    T('restore preserves attendance records', JSON.stringify(S.att) === JSON.stringify(bd.att));
+    T('restore preserves users and roles', JSON.stringify(S.users) === JSON.stringify(bd.users));
+    T('restore preserves exam configuration and settings', S.exam === bd.exam && S.date === bd.date && S.examId === bd.examId && JSON.stringify(S.settings) === JSON.stringify(bd.settings));
+    T('restore preserves archived exam history and audit', JSON.stringify(S.examHistory) === JSON.stringify(bd.examHistory) && bd.audit.every(e => S.audit.some(x => x.id === e.id)));
+    T('restore adds an audit entry and keeps admin logged in', S.audit.some(e => e.type === 'backup_restore') && !!user && user.role === 'admin');
+    const saved = JSON.parse(localStorage.getItem(STORE));
+    T('restored data is saved to localStorage', JSON.stringify(saved.students) === JSON.stringify(bd.students) && JSON.stringify(saved.att) === JSON.stringify(bd.att) && JSON.stringify(saved.examHistory) === JSON.stringify(bd.examHistory));
+    T('restored history still has old exam attendance', saved.examHistory[0].att[rid][s1.id].st === 'present' && saved.examHistory[0].att[rid][s2.id].st === 'absent');
+  } catch (e) { out.push('FAIL exception :: ' + (e && e.stack || e)); }
+  const d = document.createElement('pre'); d.id = 'dataout'; d.textContent = '\n===DATA===\n' + out.join('\n') + '\n===END===\n'; document.body.appendChild(d);
+})();
+</script>
+</body></html>

@@ -1,0 +1,30 @@
+# Local tool folders (Freebuff Desktop, attachment cache)
+.freebuff/
+.cloud-attachments/
+
+# Dependencies (project has no build step, but ignore if added later)
+node_modules/
+
+# Logs
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editors and local tooling
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local backups and exported student data (may contain personal data)
+exam-backup.json
+*.backup.json
+backups/

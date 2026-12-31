@@ -4,6 +4,8 @@ A Persian right-to-left (RTL) web app for managing school exams: rooms, student
 rosters, randomized seating, attendance, reports, and exports. It runs entirely
 in the browser with no build step and no server.
 
+**Release:** [Exam Seat Manager v1.0.0](https://github.com/parnianebr2024-ui/exam-seat-manager/releases/tag/v1.0.0)
+
 ## Problem statement
 
 Schools that run paper exams need a simple way to:
